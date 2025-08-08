@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nibbles + Game of Life</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Courier New', monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        
+        canvas {
+            border: 2px solid #333;
+            background-color: #000;
+        }
+        
+        .info {
+            margin: 10px 0;
+            font-size: 18px;
+        }
+        
+        .controls {
+            margin-top: 10px;
+            text-align: center;
+        }
+        
+        .game-over {
+            color: #ff0000;
+            font-size: 24px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>NIBBLES + GAME OF LIFE</h1>
+    <div class="info">Score: <span id="score">0</span></div>
+    <div class="info">White Cells: <span id="whiteCells">0</span></div>
+    <canvas id="gameCanvas" width="600" height="600"></canvas>
+    <div class="controls">
+        <p>Use arrow keys to move the snake</p>
+        <p>Collect red food to grow and activate Game of Life rules</p>
+        <p><strong>Blue tiles act as walls!</strong> Clear them by collecting red food.</p>
+        <div style="margin: 10px 0;">
+            <label for="speedSlider">Speed: </label>
+            <input type="range" id="speedSlider" min="1" max="10" value="6" onchange="updateSpeed(this.value)">
+            <span id="speedValue">6x</span>
+        </div>
+        <div style="margin: 10px 0;">
+            <label for="sizeSlider">Grid Resolution: </label>
+            <input type="range" id="sizeSlider" min="30" max="120" value="100" onchange="updateSize(this.value)">
+            <span id="sizeValue">100x100</span>
+        </div>
+        <button onclick="restartGame()">Restart Game</button>
+    </div>
+    <div id="gameOverMsg" class="game-over" style="display: none;">GAME OVER!</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const whiteCellsElement = document.getElementById('whiteCells');
+        const gameOverElement = document.getElementById('gameOverMsg');
+
+        // Game constants
+        const CANVAS_SIZE = 600;
+        let GRID_SIZE = 6; // 600/100 = 6px per tile
+        let TILE_COUNT = 100; // Default 100x100 grid
+        const BASE_SPEED = 500; // Base speed in milliseconds
+
+        // Grid states: 0 = black (dead), 1 = white (alive), 2 = gray (frozen), 3 = blue (wall)
+        let grid = Array(TILE_COUNT).fill().map(() => Array(TILE_COUNT).fill(0));
+
+        // Game state
+        let gameRunning = true;
+        let score = 0;
+        let frameCount = 0;
+        let snake = [{x: Math.floor(TILE_COUNT/2), y: Math.floor(TILE_COUNT/2)}];
+        let direction = {x: 1, y: 0};
+        let nextDirection = {x: 1, y: 0};
+        let food = generateFood();
+        let gameSpeed = 6; // Speed multiplier (default 6x)
+        let gameInterval;
+
+        function generateFood() {
+            let newFood;
+            do {
+                newFood = {
+                    x: Math.floor(Math.random() * TILE_COUNT),
+                    y: Math.floor(Math.random() * TILE_COUNT)
+                };
+            } while (snake.some(segment => segment.x === newFood.x && segment.y === newFood.y) ||
+                     grid[newFood.x][newFood.y] === 3); // Don't place food on blue tiles
+            return newFood;
+        }
+
+        function drawTile(x, y, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x * GRID_SIZE, y * GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        }
+
+        function drawGrid() {
+            // Draw grid background based on cell states
+            for (let x = 0; x < TILE_COUNT; x++) {
+                for (let y = 0; y < TILE_COUNT; y++) {
+                    switch (grid[x][y]) {
+                        case 0: // Black (dead)
+                            drawTile(x, y, '#000000');
+                            break;
+                        case 1: // White (alive)
+                            drawTile(x, y, '#ffffff');
+                            break;
+                        case 2: // Gray (frozen)
+                            drawTile(x, y, '#666666');
+                            break;
+                        case 3: // Blue (wall)
+                            drawTile(x, y, '#0066ff');
+                            break;
+                    }
+                }
+            }
+        }
+
+        function drawSnake() {
+            ctx.fillStyle = '#00ff00'; // Lime green
+            snake.forEach(segment => {
+                drawTile(segment.x, segment.y, '#00ff00');
+            });
+        }
+
+        function drawFood() {
+            drawTile(food.x, food.y, '#ff0000'); // Red
+        }
+
+        function moveSnake() {
+            direction = nextDirection;
+            const head = {x: snake[0].x + direction.x, y: snake[0].y + direction.y};
+
+            // Check wall collision
+            if (head.x < 0 || head.x >= TILE_COUNT || head.y < 0 || head.y >= TILE_COUNT) {
+                gameOver();
+                return;
+            }
+
+            // Check blue tile collision (acts as wall)
+            if (grid[head.x][head.y] === 3) {
+                gameOver();
+                return;
+            }
+
+            // Check self collision
+            if (snake.some(segment => segment.x === head.x && segment.y === head.y)) {
+                gameOver();
+                return;
+            }
+
+            snake.unshift(head);
+
+            // Toggle tile state when snake passes over
+            toggleTileState(head.x, head.y);
+
+            // Check food collision
+            if (head.x === food.x && head.y === food.y) {
+                // Don't remove tail (snake grows)
+                food = generateFood();
+                
+                // Apply complex color transformation when food is eaten
+                transformTilesOnFoodCollect();
+            } else {
+                // Remove tail
+                const tail = snake.pop();
+                // Don't toggle tile state when tail leaves (only when head enters)
+            }
+        }
+
+        function toggleTileState(x, y) {
+            switch (grid[x][y]) {
+                case 0: // Black → Gray
+                    grid[x][y] = 2;
+                    break;
+                case 1: // White → Black
+                    grid[x][y] = 0;
+                    break;
+                case 2: // Gray → Black
+                    grid[x][y] = 0;
+                    break;
+                case 3: // Blue → Black (shouldn't happen since blue acts as wall)
+                    grid[x][y] = 0;
+                    break;
+            }
+        }
+
+        function transformTilesOnFoodCollect() {
+            // Apply transformations in order:
+            // 1. Blue → Gray
+            // 2. White → Blue  
+            // 3. Gray → White
+            
+            const newGrid = grid.map(row => [...row]);
+            
+            for (let x = 0; x < TILE_COUNT; x++) {
+                for (let y = 0; y < TILE_COUNT; y++) {
+                    switch (grid[x][y]) {
+                        case 1: // White → Blue
+                            newGrid[x][y] = 3;
+                            break;
+                        case 2: // Gray → White
+                            newGrid[x][y] = 1;
+                            break;
+                        case 3: // Blue → Gray
+                            newGrid[x][y] = 2;
+                            break;
+                        // Black stays black (case 0)
+                    }
+                }
+            }
+            
+            grid = newGrid;
+        }
+
+        function countNeighbors(x, y) {
+            let count = 0;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    if (dx === 0 && dy === 0) continue;
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx >= 0 && nx < TILE_COUNT && ny >= 0 && ny < TILE_COUNT) {
+                        if (grid[nx][ny] === 1) count++; // Only count white cells
+                    }
+                }
+            }
+            return count;
+        }
+
+        function updateGameOfLife() {
+            const newGrid = grid.map(row => [...row]);
+            
+            for (let x = 0; x < TILE_COUNT; x++) {
+                for (let y = 0; y < TILE_COUNT; y++) {
+                    // Skip gray and blue tiles (frozen/neutral)
+                    if (grid[x][y] === 2 || grid[x][y] === 3) continue;
+                    
+                    const neighbors = countNeighbors(x, y);
+                    
+                    if (grid[x][y] === 1) { // White (alive)
+                        if (neighbors < 2 || neighbors > 3) {
+                            newGrid[x][y] = 0; // Dies
+                        }
+                    } else if (grid[x][y] === 0) { // Black (dead)
+                        if (neighbors === 3) {
+                            newGrid[x][y] = 1; // Becomes alive
+                        }
+                    }
+                }
+            }
+            
+            grid = newGrid;
+        }
+
+        function countWhiteCells() {
+            let count = 0;
+            for (let x = 0; x < TILE_COUNT; x++) {
+                for (let y = 0; y < TILE_COUNT; y++) {
+                    if (grid[x][y] === 1) count++;
+                }
+            }
+            return count;
+        }
+
+        function updateScore() {
+            const previousWhite = parseInt(whiteCellsElement.textContent);
+            const currentWhite = countWhiteCells();
+            
+            if (currentWhite > previousWhite) {
+                score += currentWhite - previousWhite;
+                scoreElement.textContent = score;
+            }
+            
+            whiteCellsElement.textContent = currentWhite;
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            gameOverElement.style.display = 'block';
+        }
+
+        function updateSize(value) {
+            TILE_COUNT = parseInt(value);
+            GRID_SIZE = CANVAS_SIZE / TILE_COUNT;
+            
+            // Update display
+            document.getElementById('sizeValue').textContent = `${TILE_COUNT}x${TILE_COUNT}`;
+            
+            // Restart the game with new grid resolution
+            restartGame();
+        }
+
+        function updateSpeed(value) {
+            gameSpeed = parseInt(value);
+            document.getElementById('speedValue').textContent = gameSpeed + 'x';
+            
+            // Restart the game interval with new speed
+            if (gameInterval) {
+                clearInterval(gameInterval);
+            }
+            gameInterval = setInterval(gameLoop, BASE_SPEED / gameSpeed);
+        }
+
+        function restartGame() {
+            gameRunning = true;
+            score = 0;
+            frameCount = 0;
+            
+            // Recreate grid with new dimensions
+            grid = Array(TILE_COUNT).fill().map(() => Array(TILE_COUNT).fill(0));
+            
+            // Reset snake to center
+            snake = [{x: Math.floor(TILE_COUNT/2), y: Math.floor(TILE_COUNT/2)}];
+            direction = {x: 1, y: 0};
+            nextDirection = {x: 1, y: 0};
+            food = generateFood();
+            
+            scoreElement.textContent = '0';
+            whiteCellsElement.textContent = '0';
+            gameOverElement.style.display = 'none';
+            
+            // Restart interval with current speed
+            if (gameInterval) {
+                clearInterval(gameInterval);
+            }
+            gameInterval = setInterval(gameLoop, BASE_SPEED / gameSpeed);
+            
+            // Initial draw
+            drawGrid();
+            drawFood();
+            drawSnake();
+        }
+
+        function gameLoop() {
+            if (!gameRunning) return;
+
+            frameCount++;
+
+            // Move snake every frame
+            moveSnake();
+
+            // Update Game of Life every 5 frames
+            if (frameCount % 5 === 0) {
+                updateGameOfLife();
+                updateScore();
+            }
+
+            // Clear canvas
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            // Draw everything
+            drawGrid();
+            drawFood();
+            drawSnake();
+        }
+
+        // Keyboard controls
+        document.addEventListener('keydown', (e) => {
+            if (!gameRunning) return;
+
+            switch (e.key) {
+                case 'ArrowUp':
+                    if (direction.y !== 1) nextDirection = {x: 0, y: -1};
+                    e.preventDefault();
+                    break;
+                case 'ArrowDown':
+                    if (direction.y !== -1) nextDirection = {x: 0, y: 1};
+                    e.preventDefault();
+                    break;
+                case 'ArrowLeft':
+                    if (direction.x !== 1) nextDirection = {x: -1, y: 0};
+                    e.preventDefault();
+                    break;
+                case 'ArrowRight':
+                    if (direction.x !== -1) nextDirection = {x: 1, y: 0};
+                    e.preventDefault();
+                    break;
+            }
+        });
+
+        // Start the game loop at variable speed
+        gameInterval = setInterval(gameLoop, BASE_SPEED / gameSpeed);
+
+        // Initial draw with current canvas size
+        drawGrid();
+        drawFood();
+        drawSnake();
+    </script>
+</body>
+</html>
